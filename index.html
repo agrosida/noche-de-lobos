@@ -342,7 +342,7 @@ const Voice={
 const AMB_FX={night:['aullido_1','aullido_2','aullido_3','grunido_1','grunido_2'],day:[]}; // p.ej. night:['aullido_1','aullido_2'] → audio/amb/aullido_1.mp3
 const Amb={
   ctx:null,mode:null,el:null,nodes:[],timer:null,master:null,ducked:0,
-  on(){return cfg.amb!==false;},
+  on(){return cfg.amb!==false&&!window.__client;},
   start(){if(!this.on())return;try{if(!this.ctx){this.ctx=audioCtx();if(!this.ctx)return;this.master=this.ctx.createGain();this.master.gain.value=0;this.master.connect(this.ctx.destination);}
     if(this.ctx.state==='suspended')this.ctx.resume();}catch(e){}this.setMode(document.body.dataset.theme||'night',true);},
   fx(m){clearTimeout(this.fxT);const L=AMB_FX[m]||[];if(!L.length)return;
@@ -458,14 +458,15 @@ function setup(msg=''){
   const y=window.scrollY;
   const{n,c,total,vill,err,warn,extra}=prep();
   const step=k=>{const r=ROLES[k];return`<div class="rrow"><span>${r.i} ${r.n}${r.fixed?` <span class="note">(${r.max})</span>`:''}</span><span class="step"><button data-k="${k}" data-d="-1" aria-label="Menos ${r.n}">−</button><b>${c[k]}</b><button data-k="${k}" data-d="1" aria-label="Más ${r.n}">+</button></span></div>`;};
+  const room=typeof inRoom==='function'&&inRoom();
   const exps=['Básico',...Object.keys(EXP).filter(e=>cfg.exp[e]).map(e=>EXP_NAMES[e])].join(' · ');
   app.innerHTML=`${gearBtn}
   <header class="center">${MOON()}<p class="eyebrow">Leyenda de Valdeniebla</p><h1>Noche de Lobos</h1><div class="orn"><span></span>❖<span></span></div>
-   <p class="sub">Un solo teléfono en la mesa. La app narra; todos juegan.</p></header>
+   <p class="sub">${room?'Una persona por teléfono. Este teléfono narra.':'Un solo teléfono en la mesa. La app narra; todos juegan.'}</p></header>
   <section class="card"><h2>Jugadores (${n})</h2>
-   <p class="note">Escríbelos en el orden en que están sentados, siguiendo el sentido del reloj. El Zorro, el Domador y el Caballero usan ese orden.</p>
-   <form class="row" id="f"><input type="text" id="nm" maxlength="18" placeholder="Nombre del jugador" autocomplete="off" aria-label="Nombre del jugador"><button class="btn primary" style="width:auto;margin:0;padding:0 18px">Agregar</button></form>
-   <div class="chips">${cfg.names.map((x,i)=>`<span class="chip">${i+1}. ${esc(x)}${i?`<button data-up="${i}" aria-label="Subir ${esc(x)}">↑</button>`:''}<button data-i="${i}" aria-label="Quitar ${esc(x)}">×</button></span>`).join('')||'<span class="note">Aún no hay jugadores.</span>'}</div>
+   ${room?`<p class="note">Una persona por teléfono: aquí aparece cada quien al unirse a la sala. Acomódalos con ↑ en el orden en que están sentados, siguiendo el sentido del reloj (el Zorro, el Domador y el Caballero usan ese orden).</p>`:`<p class="note">Escríbelos en el orden en que están sentados, siguiendo el sentido del reloj. El Zorro, el Domador y el Caballero usan ese orden.</p>
+   <form class="row" id="f"><input type="text" id="nm" maxlength="18" placeholder="Nombre del jugador" autocomplete="off" aria-label="Nombre del jugador"><button class="btn primary" style="width:auto;margin:0;padding:0 18px">Agregar</button></form>`}
+   <div class="chips">${cfg.names.map((x,i)=>`<span class="chip">${i+1}. ${esc(x)}${i?`<button data-up="${i}" aria-label="Subir ${esc(x)}">↑</button>`:''}${room?'':`<button data-i="${i}" aria-label="Quitar ${esc(x)}">×</button>`}${room&&typeof Net!=='undefined'&&x===Net.me?' <span class="note">(tú)</span>':''}</span>`).join('')||'<span class="note">Aún no hay jugadores.</span>'}</div>
   </section>
   ${typeof roomBoxHTML==='function'?roomBoxHTML():''}
   <section class="card"><h2>Roles</h2>
@@ -478,7 +479,7 @@ function setup(msg=''){
   <p class="note center">Expansiones: ${exps}${cfg.sheriff?(cfg.sheriffMode==='azar'?' · Alguacil al azar':' · Alguacil por votación'):''} · Debate ${cfg.discuss} min · Voz: ${cfg.voice?(PACKS.find(x=>x[0]===cfg.pack)||PACKS[0])[1].split(' (')[0]:'apagada'} — cámbialo en ⚙️</p>
   <p class="err">${esc(msg||err)}</p>${warn?`<p class="note center">⚠️ ${esc(warn)}</p>`:''}
   <div class="sticky-go"><button class="btn primary${err?'':' glow'}" id="go" ${err?'disabled':''}>★ Repartir cartas y comenzar</button></div>`;
-  $('#f').addEventListener('submit',e=>{e.preventDefault();const v=$('#nm').value.trim();
+  if($('#f'))$('#f').addEventListener('submit',e=>{e.preventDefault();const v=$('#nm').value.trim();
     if(!v)return; if(cfg.names.some(x=>x.toLowerCase()===v.toLowerCase())){setup('Ese nombre ya existe.');return;}
     if(cfg.names.length>=24){setup('Máximo 24 jugadores.');return;}
     cfg.names.push(v);setup();$('#nm').focus();});
@@ -605,7 +606,8 @@ async function reveal(s){
     return roleCard(p,extra);
   };
   const local=await revealRemote(s,content);
-  if(local.length)await passAround(s,'Reparto de roles','Cada jugador toca su nombre y mira su rol sin que nadie más vea.','ver mi rol',content,local.length===s.players.length?null:local);
+  if(local.length===1&&local.length<s.players.length)await tap(`<p class="sub center">${nm(local[0])}, este es tu rol. Que nadie más mire.</p>${content(local[0])}`,'Ocultar');
+  else if(local.length)await passAround(s,'Reparto de roles','Cada jugador toca su nombre y mira su rol sin que nadie más vea.','ver mi rol',content,local.length===s.players.length?null:local);
   const pub=[];
   const a2=s.players.filter(p=>p.role==='aldeano2');
   if(a2.length)pub.push(`<p><b>Aldeano-Aldeano:</b> ${a2.map(nm).join(', ')} (inocente${a2.length>1?'s':''} a la vista de todos)</p>`);
@@ -1080,7 +1082,7 @@ const FireNet={
   on(path,cb){const r=this.db.ref(path),f=sn=>cb(sn.val());r.on('value',f);return()=>r.off('value',f);},
 };
 const Net={
-  t:null,ready:null,code:null,role:null,players:{},unsub:[],
+  t:null,ready:null,code:null,role:null,players:{},unsub:[],me:null,
   async init(){
     if(this.ready)return this.ready;
     this.ready=(async()=>{
@@ -1093,73 +1095,106 @@ const Net={
   get uid(){return this.t&&this.t.uid;},
   p(x){return `rooms/${this.code}/${x}`;},
   stop(){this.unsub.forEach(f=>f());this.unsub=[];},
-  async create(){
+  async create(name){
     const L='ABCDEFGHJKLMNPQRSTUVWXYZ';let code;
     for(let i=0;i<8;i++){code=Array.from({length:4},()=>L[Math.floor(Math.random()*L.length)]).join('');if(!(await this.t.get(`rooms/${code}/host`)))break;}
-    this.code=code;this.role='host';
-    await this.t.set(this.p('host'),this.uid);await this.t.set(this.p('created'),Date.now());await this.t.set(this.p('state'),'lobby');
-    store.set('ndl-room',{code,role:'host'});return code;
+    this.code=code;this.role='host';this.me=name;
+    await this.t.set(this.p('host'),this.uid);await this.t.set(this.p('created'),Date.now());await this.t.set(this.p('state'),{s:'lobby'});
+    await this.t.set(this.p(`players/${this.uid}`),{name,ts:Date.now(),host:true});
+    store.set('ndl-room',{code,role:'host',name});return code;
   },
   async join(code,name){
     code=code.toUpperCase().trim();
     if(!(await this.t.get(`rooms/${code}/host`)))throw new Error('No existe una sala con ese código.');
-    this.code=code;this.role='player';
+    const st=await this.t.get(`rooms/${code}/state`);if(st&&st.s==='closed')throw new Error('Esa sala ya se cerró.');
+    const ps=await this.t.get(`rooms/${code}/players`)||{};
+    if(Object.entries(ps).some(([u,v])=>u!==this.uid&&v&&v.name&&v.name.toLowerCase()===name.toLowerCase()))throw new Error('Ya hay alguien con ese nombre en la sala. Usa otro.');
+    this.code=code;this.role='player';this.me=name;
     await this.t.set(this.p(`players/${this.uid}`),{name,ts:Date.now()});
     store.set('ndl-room',{code,role:'player',name});
   },
-  async leave(){if(this.code&&this.role==='player')await this.t.set(this.p(`players/${this.uid}`),null);this.stop();this.code=null;this.role=null;store.set('ndl-room',null);},
-  link(){const u=new URL(location.href);u.search='';u.searchParams.set('sala',this.code);if(this.t.kind==='local')u.searchParams.set('local','1');return u.toString();},
+  async leave(){if(this.code&&this.role==='player')await this.t.set(this.p(`players/${this.uid}`),null);this.stop();this.code=null;this.role=null;this.me=null;store.set('ndl-room',null);setClient(false);},
 };
-/* Nombres que vienen de celulares: nombre → uid */
-const remoteUid=name=>{const e=Object.entries(Net.players||{}).find(([,v])=>v&&v.name===name);return e?e[0]:null;};
+const stOf=v=>v==null?'closed':(typeof v==='string'?v:(v.s||'lobby')); // estado de la sala (acepta el formato viejo)
+/* Nombres que vienen de celulares: nombre → uid (sin contar al anfitrión, que usa el teléfono principal) */
+const remoteUid=name=>{const e=Object.entries(Net.players||{}).find(([u,v])=>v&&v.name===name&&u!==Net.uid);return e?e[0]:null;};
+/* En el celular de un jugador no suena nada: narra solo el teléfono principal */
+function setClient(on){window.__client=!!on;const t=document.querySelector('.topbar');if(t)t.style.display=on?'none':'';if(on){try{Amb.stop();Voice.stop();}catch(e){}}}
+const inRoom=()=>!!(Net.code&&Net.role==='host');
+/* Lista de jugadores = una persona por teléfono. Se respeta el orden que acomode el anfitrión. */
+function syncNames(){
+  const ps=Object.values(Net.players||{}).filter(x=>x&&x.name).sort((a,b)=>(b.host?1:0)-(a.host?1:0)||a.ts-b.ts).map(x=>x.name);
+  const keep=cfg.names.filter(n=>ps.includes(n)),add=ps.filter(n=>!keep.includes(n)),next=[...keep,...add];
+  const changed=JSON.stringify(next)!==JSON.stringify(cfg.names);cfg.names=next;return changed;
+}
+/* Información pública de la partida para los celulares: jugadores en orden y roles en juego */
+function roomInfo(s){
+  const{c,vill,extra}=prep();
+  const roles=KEYS.filter(k=>c[k]>0).map(k=>[ROLES[k].i,ROLES[k].n,ROLES[k].fixed?ROLES[k].max:c[k]]);
+  if(vill>0)roles.push([ROLES.aldeano.i,'Aldeano',vill]);
+  return{s,players:cfg.names.slice(),roles,extra:Math.max(0,extra||0)};
+}
+let lastInfo='';
+function pushInfo(s='lobby'){if(!inRoom())return;const v=roomInfo(s),j=JSON.stringify(v);if(j===lastInfo)return;lastInfo=j;Net.t.set(Net.p('state'),v).catch(()=>{});}
 
 /* ---------- Pantallas del anfitrión ---------- */
-async function hostRoom(){
+function hostName(msg=''){
+  const saved=store.get('ndl-room',null)||{};
+  ui(`<section class="card center"><h2>Crear sala</h2><p class="sub">Tu teléfono será el principal: narra la partida y también eres jugador.</p>${msg?`<p class="err">${esc(msg)}</p>`:''}
+    <input id="hn" maxlength="18" placeholder="Tu nombre" value="${esc(saved.name||'')}" autocomplete="off">
+    <button class="btn primary" id="hg">Crear sala</button><button class="btn" id="bk">Volver</button></section>`,()=>{
+    on('#bk',()=>setup());
+    on('#hg',async()=>{const n=$('#hn').value.trim();if(!n)return hostName('Escribe tu nombre.');
+      const bt=$('#hg');bt.disabled=true;bt.textContent='Conectando…';
+      try{await hostRoom(n);}catch(e){hostName('No se pudo crear la sala. Revisa tu conexión a internet e inténtalo de nuevo.');}});});
+}
+async function hostRoom(name){
   if(!(await Net.init()))return ui(`<section class="card center"><h2>Multidispositivo no disponible aquí</h2>
     <p>Esta versión de la app vive dentro de Claude, y Claude no deja que la página se conecte a internet. Para jugar con varios celulares hay que abrir la versión publicada en la web.</p>
     <button class="btn primary" id="bk">Volver</button></section>`,res=>on('#bk',()=>{res();setup();}));
-  if(!Net.code||Net.role!=='host')await Net.create();
+  if(!Net.code||Net.role!=='host'){await Net.create(name);cfg.names=[name];lastInfo='';}
+  else Net.me=Net.me||name;
   Net.stop();
   Net.unsub.push(Net.t.on(Net.p('players'),v=>{Net.players=v||{};
-    let added=false;
-    Object.values(Net.players).forEach(x=>{if(x&&x.name&&!cfg.names.some(n=>n.toLowerCase()===x.name.toLowerCase())&&cfg.names.length<24){cfg.names.push(x.name);added=true;}});
-    if(document.getElementById('roomBox')){if(added)setup();else drawRoom();}}));
+    const ch=syncNames();
+    if(document.getElementById('roomBox')){if(ch)setup();else drawRoom();}}));
   setup();
 }
 function roomBoxHTML(){
   if(!FIREBASE_CONFIG&&qs.get('local')!=='1')return''; // sin servidor configurado no se ofrece
-  if(!Net.code||Net.role!=='host')return`<section class="card"><h2>📱 Jugar con varios celulares</h2>
-    <p class="note">Cada jugador ve su rol en su propio celular. El teléfono principal sigue narrando.</p>
+  if(!inRoom())return`<section class="card"><h2>📱 Jugar con varios celulares</h2>
+    <p class="note">Una persona por teléfono: cada quien ve su rol y la partida en su celular. Tu teléfono narra.</p>
     <button class="btn" id="mkroom">Crear sala</button><button class="btn" id="jnroom">Unirme a una sala</button></section>`;
   return`<section class="card" id="roomBox"></section>`;
 }
 function drawRoom(){
   const el=document.getElementById('roomBox');if(!el)return;
-  const ps=Object.entries(Net.players||{}).filter(([,v])=>v&&v.name);
-  el.innerHTML=`<h2>📱 Sala <span style="letter-spacing:.15em;color:var(--gold)">${esc(Net.code)}</span></h2>
-   <p class="note">Que cada jugador abra este enlace en su celular y escriba su nombre:</p>
-   <p style="word-break:break-all"><a href="${esc(Net.link())}" target="_blank" rel="noopener">${esc(Net.link())}</a></p>
-   <button class="btn" id="cplink">Copiar enlace</button>
-   <p class="note">Con celular (${ps.length}): ${ps.map(([,v])=>esc(v.name)).join(', ')||'nadie todavía'}. Los demás nombres de la lista verán su rol pasando este teléfono.</p>
+  const ps=Object.values(Net.players||{}).filter(v=>v&&v.name);
+  el.innerHTML=`<h2>📱 Sala</h2>
+   <p class="center" style="font-family:Cinzel,serif;font-size:44px;letter-spacing:.3em;color:var(--gold);margin:.1em 0">${esc(Net.code)}</p>
+   <p class="note center">Los demás abren la app en su celular, tocan <b>Unirme a una sala</b> y escriben este código.</p>
+   <button class="btn" id="cpcode">Copiar código</button>
+   <p class="note">Teléfonos conectados: ${ps.length}.</p>
    <button class="btn" id="clroom">Cerrar sala</button>`;
-  el.querySelector('#cplink').onclick=()=>{try{navigator.clipboard.writeText(Net.link());el.querySelector('#cplink').textContent='¡Copiado!';}catch(e){}};
-  el.querySelector('#clroom').onclick=async()=>{try{await Net.t.set(Net.p('state'),'closed');}catch(e){}Net.stop();Net.code=null;Net.role=null;store.set('ndl-room',null);setup();};
+  el.querySelector('#cpcode').onclick=()=>{try{navigator.clipboard.writeText(Net.code);el.querySelector('#cpcode').textContent='¡Copiado!';}catch(e){}};
+  el.querySelector('#clroom').onclick=async()=>{try{await Net.t.set(Net.p('state'),{s:'closed'});}catch(e){}Net.stop();Net.code=null;Net.role=null;Net.me=null;lastInfo='';store.set('ndl-room',null);setup();};
+  pushInfo('lobby');
 }
 function wireRoomBox(){
   const mk=document.getElementById('mkroom'),jn=document.getElementById('jnroom');
-  if(mk)mk.onclick=()=>hostRoom();
+  if(mk)mk.onclick=()=>hostName();
   if(jn)jn.onclick=()=>joinScreen();
   drawRoom();
 }
-/* Reparto: a los jugadores con celular se les manda su rol; el resto, ronda de teléfono */
+/* Reparto: a los jugadores con celular se les manda su rol; el resto (el anfitrión) lo ve en este teléfono */
 async function revealRemote(s,content){
-  if(Net.role!=='host'||!Net.code)return s.players;
+  if(!inRoom())return s.players;
   const remote=s.players.filter(p=>remoteUid(p.name));
+  pushInfo('playing');
   if(!remote.length)return s.players;
-  await Net.t.set(Net.p('state'),'playing');
   for(const p of remote){const u=remoteUid(p.name);await Net.t.set(Net.p(`acks/${u}`),null);await Net.t.set(Net.p(`priv/${u}`),{html:content(p),ts:Date.now()});}
   let acks={};
-  await ui(`<section class="card"><h2>Reparto de roles</h2><p class="sub">Los jugadores con celular ya pueden ver su rol en su pantalla.</p><div id="ackl"></div>
+  await ui(`<section class="card"><h2>Reparto de roles</h2><p class="sub">Cada jugador ya puede ver su rol en su celular.</p><div id="ackl"></div>
     <button class="btn primary" id="go">Continuar</button></section>`,res=>{
     const draw=()=>{const d=document.getElementById('ackl');if(d)d.innerHTML=remote.map(p=>`<div class="rrow"><span>${nm(p)}</span><span>${acks[remoteUid(p.name)]?'✓ visto':'⏳ esperando'}</span></div>`).join('');};
     const un=Net.t.on(Net.p('acks'),v=>{acks=v||{};draw();});draw();
@@ -1170,39 +1205,49 @@ async function revealRemote(s,content){
 /* ---------- Pantallas del jugador ---------- */
 function joinScreen(msg=''){
   const saved=store.get('ndl-room',null)||{};
-  ui(`<section class="card center"><h2>Unirme a una sala</h2>${msg?`<p class="err">${esc(msg)}</p>`:''}
-    <input id="jc" maxlength="4" placeholder="Código (4 letras)" value="${esc(qs.get('sala')||'')}" style="text-transform:uppercase;letter-spacing:.2em;text-align:center">
-    <input id="jn" maxlength="18" placeholder="Tu nombre" value="${esc(saved.name||'')}">
+  ui(`<section class="card center"><h2>Unirme a una sala</h2><p class="sub">Pídele el código a quien creó la sala.</p>${msg?`<p class="err">${esc(msg)}</p>`:''}
+    <input id="jc" maxlength="4" placeholder="Código (4 letras)" value="${esc(qs.get('sala')||'')}" autocomplete="off" style="text-transform:uppercase;letter-spacing:.2em;text-align:center">
+    <input id="jn" maxlength="18" placeholder="Tu nombre" value="${esc(saved.name||'')}" autocomplete="off">
     <button class="btn primary" id="jg">Entrar</button><button class="btn" id="bk">Volver</button></section>`,()=>{
     on('#bk',()=>{history.replaceState(null,'',location.pathname+(qs.get('local')?'?local=1':''));setup();});
     on('#jg',async()=>{const c=$('#jc').value,n=$('#jn').value.trim();if(c.trim().length!==4||!n)return joinScreen('Escribe el código y tu nombre.');
+      const bt=$('#jg');bt.disabled=true;bt.textContent='Conectando…';
       if(!(await Net.init()))return joinScreen('No se pudo conectar. ¿Abriste la versión web publicada?');
       try{await Net.join(c,n);playerScreen(n);}catch(e){joinScreen(e.message||'No se pudo entrar.');}});});
 }
 function playerScreen(name){
-  theme('night');Net.stop();let st='lobby',priv=null,seen=false,show=false;
+  setClient(true);theme('night');Net.stop();let st='lobby',info=null,priv=null,seen=false,show=false;
+  const infoHTML=()=>{if(!info||!info.players)return'';
+    const ps=info.players,rs=info.roles||[],tot=rs.reduce((a,r)=>a+r[2],0);
+    return`<section class="card"><h2>Jugadores (${ps.length})</h2><div class="chips">${ps.map((x,i)=>`<span class="chip"${x===name?' style="border-color:var(--gold)"':''}>${i+1}. ${esc(x)}</span>`).join('')}</div>
+      <p class="note">En el orden en que están sentados.</p></section>
+      <section class="card"><h2>Roles en juego</h2>${rs.map(r=>`<div class="rrow"><span>${r[0]} ${esc(r[1])}</span><b>${r[2]}</b></div>`).join('')}
+      <p class="note">Cartas: ${tot}.${info.extra>0?` Sobran ${info.extra}: quedan fuera al azar y nadie sabe cuáles.`:''}</p></section>`;};
   const draw=()=>{
     if(st==='closed'){app.innerHTML=`<section class="card center"><h2>La sala se cerró</h2><button class="btn primary" id="bk">Salir</button></section>`;on('#bk',async()=>{await Net.leave();setup();});return;}
-    if(priv&&(!seen||show)){app.innerHTML=`<section class="card center"><p class="sub">${esc(name)}, este es tu rol. Que nadie más mire.</p></section>${priv.html}
-      <button class="btn primary" id="ok">${seen?'Ocultar':'Ya lo vi — ocultar'}</button>`;
-      on('#ok',()=>{seen=true;show=false;Net.t.set(Net.p(`acks/${Net.uid}`),true);draw();});return;}
-    app.innerHTML=`<header class="center">${MOON()}<h1>Noche de Lobos</h1></header><section class="card center">
-      <h2>${esc(name)}</h2><p class="sub">Sala ${esc(Net.code)}</p>
-      <p>${priv?'Tu rol está oculto. El narrador está en el teléfono principal.':'Esperando a que el anfitrión reparta las cartas…'}</p>
-      ${priv?'<button class="btn" id="sh">Ver mi rol otra vez</button>':''}<button class="btn" id="lv">Salir de la sala</button></section>`;
-    on('#sh',()=>{show=true;draw();});on('#lv',async()=>{await Net.leave();setup();});};
-  Net.unsub.push(Net.t.on(Net.p('state'),v=>{st=v||'closed';draw();}));
+    let top;
+    if(priv&&(!seen||show))top=`<section class="card center"><p class="sub">${esc(name)}, este es tu rol. Que nadie más mire.</p>${priv.html}
+      <button class="btn primary" id="ok">${seen?'Ocultar mi rol':'Ya lo vi — ocultar'}</button></section>`;
+    else if(priv)top=`<section class="card center"><h2>${esc(name)}</h2><p class="sub">Sala ${esc(Net.code)} · tu rol está oculto</p><button class="btn" id="sh">Ver mi rol</button></section>`;
+    else top=`<section class="card center"><h2>${esc(name)}</h2><p class="sub">Sala ${esc(Net.code)}</p><p>Esperando a que se repartan las cartas…</p></section>`;
+    app.innerHTML=top+infoHTML()+`<button class="btn" id="lv">Salir de la sala</button>`;
+    on('#ok',()=>{seen=true;show=false;Net.t.set(Net.p(`acks/${Net.uid}`),true);draw();});
+    on('#sh',()=>{show=true;draw();});
+    on('#lv',async()=>{await Net.leave();setup();});};
+  Net.unsub.push(Net.t.on(Net.p('state'),v=>{st=stOf(v);if(v&&typeof v==='object'&&v.players)info=v;draw();}));
   Net.unsub.push(Net.t.on(Net.p(`priv/${Net.uid}`),v=>{if(v&&(!priv||v.ts!==priv.ts)){priv=v;seen=false;show=false;try{navigator.vibrate&&navigator.vibrate(200);}catch(e){}}draw();}));
   draw();
 }
 
 Voice.init();ambButton();
 (async()=>{const sv=store.get('ndl-room',null);
-  if(qs.get('sala')){
-    if(sv&&sv.role==='player'&&sv.code===qs.get('sala').toUpperCase()&&await Net.init()){Net.code=sv.code;Net.role='player';return playerScreen(sv.name);}
-    return joinScreen();}
-  if(sv&&sv.role==='host'&&await Net.init()){Net.code=sv.code;Net.role='host';
-    if(await Net.t.get(Net.p('host'))===Net.uid){return hostRoom();} store.set('ndl-room',null);Net.code=null;Net.role=null;}
+  if(sv&&sv.role==='player'&&(!qs.get('sala')||sv.code===qs.get('sala').toUpperCase())&&await Net.init()){
+    const stv=await Net.t.get(`rooms/${sv.code}/state`),mine=await Net.t.get(`rooms/${sv.code}/players/${Net.uid}`);
+    if(stOf(stv)!=='closed'&&mine){Net.code=sv.code;Net.role='player';Net.me=sv.name;return playerScreen(sv.name);}
+    store.set('ndl-room',null);}
+  if(qs.get('sala'))return joinScreen();
+  if(sv&&sv.role==='host'&&await Net.init()){Net.code=sv.code;Net.role='host';Net.me=sv.name;
+    if(await Net.t.get(Net.p('host'))===Net.uid){return hostRoom(sv.name);} store.set('ndl-room',null);Net.code=null;Net.role=null;Net.me=null;}
   setup();})();
 window.__E={get Engine(){return Engine},get KEYS(){return KEYS},get PACK_BASE(){return PACK_BASE}}; window.__Amb=Amb;window.__Net=Net;window.__cfg=()=>cfg; // solo pruebas
 }
