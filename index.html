@@ -106,6 +106,7 @@ input[type=text]:focus{border-color:var(--gold);outline:none}
 .card .rolecard .team-aldea{background:rgba(120,53,15,.15);color:#451a03}
 /* Noche y amanecer */
 .nightwrap{min-height:72vh;display:grid;place-items:center;text-align:center}
+.hostcover{position:fixed;inset:0;z-index:20;background:var(--bg);overflow:auto;padding:16px}
 .nightwrap p{color:rgba(254,243,199,.8);margin:24px 0 0;font:600 14px "Cinzel",serif;letter-spacing:.2em;text-transform:uppercase}
 .nightwrap h2{margin-top:22px}
 .moonwrap{display:grid;place-items:center;min-height:60vh;text-align:center;color:var(--mute)}
@@ -576,6 +577,7 @@ function settings(){
 
 /* ================= RONDA PRIVADA ================= */
 async function passAround(s,title,sub,verb,content,who=null){
+  if((typeof inRoom==='function'&&inRoom()))return roomNotes(who||s.players,title,content);
   const seen=new Set(),L=who||s.players;
   while(seen.size<L.length){
     const id=await ui(`<section class="card"><h2>${title}</h2><p class="sub">${sub}</p>
@@ -591,6 +593,7 @@ async function passAround(s,title,sub,verb,content,who=null){
   }
 }
 async function privateTo(p,html){
+  if((typeof inRoom==='function'&&inRoom()))return roomNotes([p],'Aviso privado',()=>html);
   await tap(`<p class="sub">Ahora le toca a</p><h1>${nm(p)}</h1><p>Que nadie más mire.</p>`,`Soy ${nm(p)}`);
   await tap(html,'Ocultar');
 }
@@ -653,8 +656,11 @@ async function turn(s,key,act,cond){
   const SOLO={albino:'albino_solo',infecto:'infecto_solo'}; // si todos saben que queda un solo lobo
   nightWait();await say(SOLO[key]&&publicWolves(s)===1?SOLO[key]:key+'_despierta');
   const a=s.players.find(p=>p.role===key&&Engine.hasPower(s,p)&&(!cond||cond(p)));
-  let r=null;
-  if(a)r=await act(a);else await sleep(6000+Math.random()*6000); // turno simulado: oculta cartas sobrantes, roles ocultos y poderes perdidos en secreto
+  let r=null;const lbl=`${ROLES[key].i} ${ROLES[key].n}`;
+  const who=a&&(key==='hermana'||key==='hermano')?Engine.alive(s).filter(p=>p.role===key):a;
+  if(a)r=await asPlayer(who,lbl,()=>act(a));
+  else{if((typeof inRoom==='function'&&inRoom()))hostCover(`<h2>${lbl}</h2><p class="sub">Está actuando en su celular…</p>`);
+    await sleep(6000+Math.random()*6000);hostCover(null);} // turno simulado: oculta cartas sobrantes, roles ocultos y poderes perdidos en secreto
   nightWait();await say(key+'_duerme');await sleep(1000);
   return r;
 }
@@ -760,7 +766,8 @@ async function night(s){
   await say(solo?(first?'lobo1_primera':pick('lobo1')):(first?'lobos_primera':pick('lobos')));
   const prey=Engine.alive(s).filter(p=>!Engine.wolfish(p));
   const oneW=Engine.alive(s).filter(p=>Engine.wolfish(p)).length===1; // la pantalla solo la ven los lobos
-  if(prey.length){const [v]=await choose({title:oneW?'🐺 Lobo: elige a tu víctima':'🐺 Lobos: elijan a su víctima',sub:oneW?'En silencio, toca a tu víctima.':'Pónganse de acuerdo en silencio; uno de ustedes confirma.',cands:prey});r.victim=v;}
+  if(prey.length&&(typeof inRoom==='function'&&inRoom())){r.victim=await wolfPick(s,Engine.alive(s).filter(p=>Engine.wolfish(p)),prey,oneW?'🐺 Lobo: elige a tu víctima':'🐺 Lobos: elijan a su víctima');}
+  else if(prey.length){const [v]=await choose({title:oneW?'🐺 Lobo: elige a tu víctima':'🐺 Lobos: elijan a su víctima',sub:oneW?'En silencio, toca a tu víctima.':'Pónganse de acuerdo en silencio; uno de ustedes confirma.',cands:prey});r.victim=v;}
   nightWait();await say(solo?'lobo1_duerme':'lobos_duermen');await sleep(1200);
   if(s.night%2===0)await turn(s,'albino',async a=>{
     const [t]=await choose({title:'🐺 Albino: ¿eliminas a un lobo?',cands:others(s,a).filter(p=>Engine.isPack(p)),none:'Esta noche no',ok:'Eliminar'});
@@ -884,7 +891,7 @@ async function processDeaths(s,list){
       const p=s.players[id];
       if(!hidden&&(p.role==='cazador'&&had.get(id)||comHad.get(id)==='cazador')&&Engine.alive(s).length){
         await say('cazador_dispara');
-        const [t]=await choose({title:`🏹 ${nm(p)}, ¿a quién disparas?`,cands:Engine.alive(s),ok:'Disparar'});
+        const [t]=await asPlayer(p,'🏹 El cazador apunta',()=>choose({title:`🏹 ${nm(p)}, ¿a quién disparas?`,cands:Engine.alive(s),ok:'Disparar'}));
         next.push({id:t,cause:'cazador'});
       }
     }
@@ -893,10 +900,11 @@ async function processDeaths(s,list){
       if(s.sheriff===p.id){
         const a=Engine.alive(s).filter(x=>!next.some(n=>n.id===x.id));s.sheriff=null;
         if(a.length){await say('alguacil_sucesor');
-          const [t]=await choose({title:`⭐ ${nm(p)}, nombra al nuevo Alguacil`,cands:a,ok:'Nombrar'});s.sheriff=t;}
+          const [t]=await asPlayer(p,'⭐ El Alguacil nombra a su sucesor',()=>choose({title:`⭐ ${nm(p)}, nombra al nuevo Alguacil`,cands:a,ok:'Nombrar'}));s.sheriff=t;}
       }
     }
     batch=next;
+    if(typeof pushInfo==='function')pushInfo('playing');
   }
 }
 
@@ -927,15 +935,21 @@ async function voteRound(s,label){
   await say('votacion');
   const notes=[];
   if(s.sheriff!=null&&s.players[s.sheriff].alive)notes.push(`El voto de ${nm(s.players[s.sheriff])} (Alguacil) vale doble.`);
+  const ovIds=s.onlyVoters?s.onlyVoters.slice():null;
   if(s.onlyVoters){const ov=s.onlyVoters.map(i=>s.players[i]).filter(p=>p.alive&&!p.noVote);s.onlyVoters=null; // solo aplica al siguiente linchamiento
     notes.push(ov.length?`Por decisión del Cabeza de turco, solo votan: ${ov.map(nm).join(', ')}.`:'Ninguno de los elegidos por el Cabeza de turco puede votar: hoy no hay votos.');}
   else{const mute=Engine.alive(s).filter(p=>p.noVote);if(mute.length)notes.push(`No votan: ${mute.map(nm).join(', ')}.`);}
-  const [v]=await choose({title:'⚖️ '+label,sub:'Cuenten los votos en voz alta y marquen al eliminado. '+notes.join(' '),cands:Engine.alive(s),none:'Empate',ok:'Eliminar'});
+  let v;
+  if((typeof inRoom==='function'&&inRoom())){
+    const voters=(ovIds?ovIds.map(i=>s.players[i]):Engine.alive(s)).filter(p=>p.alive&&!p.noVote);
+    const dbl=s.sheriff!=null&&s.players[s.sheriff].alive?s.sheriff:null;
+    v=voters.length?await showVotes(s,await phoneVote(s,voters,Engine.alive(s),'⚖️ '+label,notes.join(' ')),dbl):null;
+  }else [v]=await choose({title:'⚖️ '+label,sub:'Cuenten los votos en voz alta y marquen al eliminado. '+notes.join(' '),cands:Engine.alive(s),none:'Empate',ok:'Eliminar'});
   if(v==null){
     const ch=Engine.alive(s).find(p=>p.role==='chivo'&&Engine.hasPower(s,p));
     if(ch){await say('empate_chivo');await processDeaths(s,[{id:ch.id,cause:'voto'}]);
       if(!Engine.winner(s)){const a=Engine.alive(s);
-        s.onlyVoters=await choose({title:`🐐 ${nm(ch)}: ¿quién podrá votar en el próximo linchamiento?`,sub:'Última voluntad del Cabeza de turco. Marca a uno o más jugadores.',cands:a,count:a.length,min:1});}}
+        s.onlyVoters=await asPlayer(ch,'🐐 Última voluntad del Cabeza de turco',()=>choose({title:`🐐 ${nm(ch)}: ¿quién podrá votar en el próximo linchamiento?`,sub:'Última voluntad del Cabeza de turco. Marca a uno o más jugadores.',cands:a,count:a.length,min:1}));}}
     else{say('empate_nadie');await tap('<h2>Empate: hoy nadie es eliminado</h2>');}
   }else{
     const p=s.players[v];
@@ -997,6 +1011,7 @@ const WIN={aldea:['🏡','¡El pueblo gana! Todos los lobos han sido eliminados.
   flautista:['🪈','¡El Flautista gana! Todo el pueblo baila a su ritmo.'],angel:['😇','¡El Ángel gana! Logró volver al cielo en la primera ronda.'],
   sectario:['🕯️','¡El Abominable Sectario gana! Solo quedan los de su grupo.'],albino:['🐺','¡El Hombre Lobo Albino gana! Es el último en pie.']};
 async function end(s,w){
+  if(typeof pushInfo==='function')pushInfo('fin');
   theme(w==='lobos'||w==='albino'?'night':'day');
   const lone=w==='lobos'&&Engine.alive(s).filter(p=>Engine.isPack(p)).length===1;
   const [ic,T0]=WIN[w];const T=lone?'¡El hombre lobo gana! Ha devorado al pueblo.':T0;say(lone?'gana_lobo1':'gana_'+w);
@@ -1017,7 +1032,10 @@ async function electSheriff(s){
     await tap(`<div class="role">⭐</div><p class="sub">El destino eligió como Alguacil a</p><h1>${nm(p)}</h1><p>Su voto valdrá doble. Si muere, nombrará a su sucesor.</p>`);
   }else{
     await say('alguacil_eleccion');
-    const [t]=await choose({title:'⭐ Elijan al Alguacil',sub:'Debatan y voten. Su voto valdrá doble. Si muere, nombra a su sucesor.',cands:Engine.alive(s),ok:'Nombrar'});s.sheriff=t;
+    let t=null;
+    if((typeof inRoom==='function'&&inRoom()))t=await showVotes(s,await phoneVote(s,Engine.alive(s),Engine.alive(s),'⭐ Elijan al Alguacil','Debatan y voten. Su voto valdrá doble. Si muere, nombra a su sucesor.'));
+    if(t==null)[t]=await choose({title:'⭐ Elijan al Alguacil',sub:(typeof inRoom==='function'&&inRoom())?'Hubo empate: desempaten y marquen al Alguacil.':'Debatan y voten. Su voto valdrá doble. Si muere, nombra a su sucesor.',cands:Engine.alive(s),ok:'Nombrar'});
+    s.sheriff=t;
   }
 }
 async function runGame(){
@@ -1132,7 +1150,7 @@ function roomInfo(s){
   const{c,vill,extra}=prep();
   const roles=KEYS.filter(k=>c[k]>0).map(k=>[ROLES[k].i,ROLES[k].n,ROLES[k].fixed?ROLES[k].max:c[k]]);
   if(vill>0)roles.push([ROLES.aldeano.i,'Aldeano',vill]);
-  return{s,players:cfg.names.slice(),roles,extra:Math.max(0,extra||0)};
+  const g=window.__s;return{s,players:cfg.names.slice(),roles,extra:Math.max(0,extra||0),dead:g&&s!=='lobby'?g.players.filter(p=>!p.alive).map(p=>p.name):[]};
 }
 let lastInfo='';
 function pushInfo(s='lobby'){if(!inRoom())return;const v=roomInfo(s),j=JSON.stringify(v);if(j===lastInfo)return;lastInfo=j;Net.t.set(Net.p('state'),v).catch(()=>{});}
@@ -1196,7 +1214,7 @@ async function revealRemote(s,content){
   let acks={};
   await ui(`<section class="card"><h2>Reparto de roles</h2><p class="sub">Cada jugador ya puede ver su rol en su celular.</p><div id="ackl"></div>
     <button class="btn primary" id="go">Continuar</button></section>`,res=>{
-    const draw=()=>{const d=document.getElementById('ackl');if(d)d.innerHTML=remote.map(p=>`<div class="rrow"><span>${nm(p)}</span><span>${acks[remoteUid(p.name)]?'✓ visto':'⏳ esperando'}</span></div>`).join('');};
+    const draw=()=>{const d=document.getElementById('ackl');if(d)d.innerHTML=remote.map(p=>`<div class="rrow"><span>${nm(p)}</span><span>${acks[remoteUid(p.name)]&&acks[remoteUid(p.name)].role?'✓ visto':'⏳ esperando'}</span></div>`).join('');};
     const un=Net.t.on(Net.p('acks'),v=>{acks=v||{};draw();});draw();
     on('#go',()=>{un();res();});});
   return s.players.filter(p=>!remoteUid(p.name));
@@ -1216,27 +1234,158 @@ function joinScreen(msg=''){
       try{await Net.join(c,n);playerScreen(n);}catch(e){joinScreen(e.message||'No se pudo entrar.');}});});
 }
 function playerScreen(name){
-  setClient(true);theme('night');Net.stop();let st='lobby',info=null,priv=null,seen=false,show=false;
+  setClient(true);theme('night');Net.stop();
+  let st='lobby',info=null,priv=null,seen=false,show=false,scr=null,wolf=null,vote=null,note=null,noteDone=null,voteSent=null,vsel=null;
+  const ack=(k,v)=>Net.t.set(Net.p(`acks/${Net.uid}/${k}`),v).catch(()=>{});
   const infoHTML=()=>{if(!info||!info.players)return'';
-    const ps=info.players,rs=info.roles||[],tot=rs.reduce((a,r)=>a+r[2],0);
-    return`<section class="card"><h2>Jugadores (${ps.length})</h2><div class="chips">${ps.map((x,i)=>`<span class="chip"${x===name?' style="border-color:var(--gold)"':''}>${i+1}. ${esc(x)}</span>`).join('')}</div>
+    const ps=info.players,rs=info.roles||[],tot=rs.reduce((a,r)=>a+r[2],0),dead=info.dead||[];
+    return`<section class="card"><h2>Jugadores (${ps.length})</h2><div class="chips">${ps.map((x,i)=>`<span class="chip"${x===name?' style="border-color:var(--gold)"':''}${dead.includes(x)?' style="opacity:.45;text-decoration:line-through"':''}>${i+1}. ${esc(x)}</span>`).join('')}</div>
       <p class="note">En el orden en que están sentados.</p></section>
       <section class="card"><h2>Roles en juego</h2>${rs.map(r=>`<div class="rrow"><span>${r[0]} ${esc(r[1])}</span><b>${r[2]}</b></div>`).join('')}
       <p class="note">Cartas: ${tot}.${info.extra>0?` Sobran ${info.extra}: quedan fuera al azar y nadie sabe cuáles.`:''}</p></section>`;};
   const draw=()=>{
     if(st==='closed'){app.innerHTML=`<section class="card center"><h2>La sala se cerró</h2><button class="btn primary" id="bk">Salir</button></section>`;on('#bk',async()=>{await Net.leave();setup();});return;}
+    if(scr){ // acción en curso: la misma pantalla que dibuja la app principal
+      app.innerHTML=`<div id="mir">${scr.html}</div>`;
+      $$('#mir button').forEach((b,i)=>b.addEventListener('click',e=>{e.preventDefault();if(b.disabled)return;ack('clk',{i,tok:scr.tok,k:tokNew()});}));return;}
+    if(wolf){app.innerHTML=wolfHTML(wolf,name);
+      $$('#wolfui .pl').forEach(b=>b.addEventListener('click',()=>ack('wolf',{v:+b.dataset.id,tok:wolf.tok})));
+      const c=$('#wolfui #wc');if(c)c.addEventListener('click',()=>{c.disabled=true;c.textContent='Confirmando…';ack('wolf',{v:wolf.my,tok:wolf.tok,c:1});});return;}
+    if(vote&&voteSent!==vote.tok){
+      app.innerHTML=`<section class="card"><h2>${vote.title}</h2>${vote.sub?`<p class="sub">${vote.sub}</p>`:''}<p class="sub">Tu voto es secreto hasta que todos voten.</p>
+        <div class="grid">${vote.cands.map(([id,n])=>`<button class="pl${vsel===id?' sel':''}" data-id="${id}">${esc(n)}</button>`).join('')}</div>
+        <button class="btn primary" id="vc" ${vsel==null?'disabled':''}>Confirmar mi voto</button></section>`;
+      $$('.pl').forEach(b=>b.addEventListener('click',()=>{vsel=+b.dataset.id;draw();}));
+      on('#vc',()=>{voteSent=vote.tok;ack('vote',{v:vsel,tok:vote.tok});vsel=null;draw();});return;}
+    if(vote&&voteSent===vote.tok){app.innerHTML=`<section class="card center"><h2>Voto enviado</h2><p class="sub">Esperando a que todos voten…</p></section>`+infoHTML();return;}
+    if(note&&noteDone!==note.tok){
+      app.innerHTML=`<section class="card center">${note.info?'':`<p class="sub">${esc(name)}, esto es solo para ti.</p>`}${note.html}<button class="btn primary" id="nk">${note.info?'Listo':'Ya lo vi — ocultar'}</button></section>`;
+      on('#nk',()=>{noteDone=note.tok;ack('note',note.tok);draw();});return;}
     let top;
     if(priv&&(!seen||show))top=`<section class="card center"><p class="sub">${esc(name)}, este es tu rol. Que nadie más mire.</p>${priv.html}
       <button class="btn primary" id="ok">${seen?'Ocultar mi rol':'Ya lo vi — ocultar'}</button></section>`;
     else if(priv)top=`<section class="card center"><h2>${esc(name)}</h2><p class="sub">Sala ${esc(Net.code)} · tu rol está oculto</p><button class="btn" id="sh">Ver mi rol</button></section>`;
     else top=`<section class="card center"><h2>${esc(name)}</h2><p class="sub">Sala ${esc(Net.code)}</p><p>Esperando a que se repartan las cartas…</p></section>`;
     app.innerHTML=top+infoHTML()+`<button class="btn" id="lv">Salir de la sala</button>`;
-    on('#ok',()=>{seen=true;show=false;Net.t.set(Net.p(`acks/${Net.uid}`),true);draw();});
+    on('#ok',()=>{seen=true;show=false;Net.t.set(Net.p(`acks/${Net.uid}/role`),true);draw();});
     on('#sh',()=>{show=true;draw();});
     on('#lv',async()=>{await Net.leave();setup();});};
   Net.unsub.push(Net.t.on(Net.p('state'),v=>{st=stOf(v);if(v&&typeof v==='object'&&v.players)info=v;draw();}));
-  Net.unsub.push(Net.t.on(Net.p(`priv/${Net.uid}`),v=>{if(v&&(!priv||v.ts!==priv.ts)){priv=v;seen=false;show=false;try{navigator.vibrate&&navigator.vibrate(200);}catch(e){}}draw();}));
+  Net.unsub.push(Net.t.on(Net.p(`priv/${Net.uid}`),v=>{v=v||{};
+    if(v.html&&(!priv||v.ts!==priv.ts)){priv={html:v.html,ts:v.ts};seen=false;show=false;try{navigator.vibrate&&navigator.vibrate(200);}catch(e){}}
+    const was=!!(scr||wolf||(vote&&voteSent!==vote.tok)||(note&&noteDone!==note.tok));
+    scr=v.scr||null;wolf=v.wolf||null;if(!v.vote||!vote||v.vote.tok!==vote.tok)vsel=null;vote=v.vote||null;note=v.note||null;
+    const now=!!(scr||wolf||(vote&&voteSent!==vote.tok)||(note&&noteDone!==note.tok));
+    if(now&&!was)try{navigator.vibrate&&navigator.vibrate(120);}catch(e){}
+    draw();}));
   draw();
+}
+
+/* ================= FASE 2: acciones en cada celular =================
+   - asPlayer: la pantalla de una acción (la que la app ya dibuja en #app) se refleja en el/los celular(es)
+     del jugador; sus toques regresan como "toque al botón número i". El anfitrión ve una pantalla neutra.
+   - wolfPick: cada lobo marca en su celular; la víctima queda cuando todos coinciden y uno confirma.
+   - phoneVote: cada quien vota y confirma en secreto; al final se muestran todos los votos a la vez.
+   - roomNotes: avisos privados (revisiones secretas) que cada uno ve en su celular a la vez.
+   Respuestas con "ficha" (tok) que el anfitrión genera: así no dependemos del reloj de cada teléfono. */
+const tokNew=()=>Date.now()+'-'+Math.random().toString(36).slice(2,7);
+const uidOf=p=>inRoom()?remoteUid(p.name):null;
+function hostCover(html){let o=document.getElementById('hostcover');
+  if(!html){if(o)o.remove();return;}
+  if(!o){o=document.createElement('div');o.id='hostcover';o.className='hostcover';document.body.appendChild(o);}
+  o.innerHTML=`<section class="nightwrap"><div>${MOON(1)}${html}</div></section>`;}
+async function asPlayer(ps,label,fn){
+  ps=[].concat(ps).filter(Boolean);
+  const us=ps.map(uidOf).filter(Boolean);
+  if(!us.length)return fn();                       // el anfitrión (o sin sala): pantalla local
+  const tok=tokNew();let n=0,t=null,last={};
+  const push=()=>{t=null;const html=app.innerHTML;us.forEach(u=>Net.t.set(Net.p(`priv/${u}/scr`),{html,n:++n,tok}).catch(()=>{}));};
+  const obs=new MutationObserver(()=>{if(!t)t=setTimeout(push,80);});
+  obs.observe(app,{subtree:true,childList:true,attributes:true,characterData:true});
+  const uns=us.map(u=>Net.t.on(Net.p(`acks/${u}/clk`),v=>{
+    if(!v||v.tok!==tok||last[u]===v.k)return;last[u]=v.k;
+    const b=app.querySelectorAll('button')[v.i];if(b&&!b.disabled)b.click();}));
+  hostCover(`<h2>${label}</h2><p class="sub">Está actuando en su celular…</p>`);
+  try{const p=fn();push();return await p;}
+  finally{obs.disconnect();uns.forEach(f=>f());if(t)clearTimeout(t);
+    us.forEach(u=>Net.t.set(Net.p(`priv/${u}/scr`),null).catch(()=>{}));hostCover(null);}
+}
+/* Aviso privado a varios jugadores a la vez; el anfitrión ve el suyo en su pantalla y espera a todos */
+async function roomNotes(L,title,content,sub='Cada quien lo revisa en su celular.'){
+  const tok=tokNew(),remote=L.filter(p=>uidOf(p)),local=L.filter(p=>!uidOf(p));
+  for(const p of remote)await Net.t.set(Net.p(`priv/${uidOf(p)}/note`),{html:content(p),tok,title});
+  for(const p of local)await tap(`<p class="sub center">${nm(p)}, esto es solo para ti.</p>${content(p)}`,'Ocultar');
+  if(!remote.length)return;
+  let acks={};
+  await ui(`<section class="card"><h2>${title}</h2><p class="sub">${sub}</p><div id="ackl"></div>
+    <button class="btn primary" id="go" disabled>Esperando…</button><button class="btn" id="fz">Seguir sin esperar</button></section>`,res=>{
+    const done=p=>acks[uidOf(p)]&&acks[uidOf(p)].note===tok;
+    const draw=()=>{const d=document.getElementById('ackl');if(d)d.innerHTML=remote.map(p=>`<div class="rrow"><span>${nm(p)}</span><span>${done(p)?'✓ listo':'⏳'}</span></div>`).join('');
+      const g=document.getElementById('go');if(g&&remote.every(done)){g.disabled=false;g.textContent='Continuar';}};
+    const un=Net.t.on(Net.p('acks'),v=>{acks=v||{};draw();if(remote.every(done)){un();res();}});draw();
+    on('#go',()=>{un();res();});on('#fz',el=>{if(el.dataset.c){un();res();}else{el.dataset.c=1;el.textContent='Toca otra vez para seguir';}});});
+}
+/* Lobos: cada uno marca; cuando todos coinciden, cualquiera confirma */
+async function wolfPick(s,wolves,cands,title){
+  const tok=tokNew(),picks=new Map(wolves.map(w=>[w.id,null])),remote=wolves.filter(w=>uidOf(w)),local=wolves.filter(w=>!uidOf(w));
+  const name=id=>id==null?null:s.players[id].name;
+  const st=()=>{const v=[...picks.values()];return{ready:v.every(x=>x!=null&&x===v[0]),picks:wolves.map(w=>[w.name,name(picks.get(w.id))])};};
+  return new Promise(res=>{
+    let fin=false;const uns=[];
+    const finish=()=>{const x=st();if(fin||!x.ready)return;fin=true;uns.forEach(f=>f());
+      remote.forEach(w=>Net.t.set(Net.p(`priv/${uidOf(w)}/wolf`),null).catch(()=>{}));hostCover(null);res(picks.get(wolves[0].id));};
+    const push=()=>{const x=st();remote.forEach(w=>Net.t.set(Net.p(`priv/${uidOf(w)}/wolf`),{title,cands:cands.map(p=>[p.id,p.name]),picks:x.picks,my:picks.get(w.id),ready:x.ready,tok}).catch(()=>{}));draw();};
+    const draw=()=>{
+      if(fin)return;
+      if(!local.length){hostCover(`<h2>🐺 ${wolves.length>1?'Los lobos eligen':'El lobo elige'} a su víctima</h2><p class="sub">En sus celulares…</p>`);return;}
+      const me=local[0],x=st();
+      app.innerHTML=wolfHTML({title,cands:cands.map(p=>[p.id,p.name]),picks:x.picks,my:picks.get(me.id),ready:x.ready},me.name);
+      $$('#wolfui .pl').forEach(b=>b.addEventListener('click',()=>{picks.set(me.id,+b.dataset.id);push();}));
+      const c=$('#wolfui #wc');if(c)c.addEventListener('click',()=>finish());};
+    remote.forEach(w=>{const u=uidOf(w);uns.push(Net.t.on(Net.p(`acks/${u}/wolf`),v=>{
+      if(!v||v.tok!==tok)return;if(v.v!==undefined&&v.v!==picks.get(w.id)){picks.set(w.id,v.v);push();}if(v.c)finish();}));});
+    push();
+  });
+}
+function wolfHTML(w,me){
+  const others=(w.picks||[]).filter(p=>p[0]!==me);
+  return`<section class="card" id="wolfui"><h2>${w.title}</h2>
+    ${others.length?`<p class="sub">${others.map(p=>`${esc(p[0])} → <b>${p[1]?esc(p[1]):'…'}</b>`).join(' · ')}</p>`:''}
+    <div class="grid">${w.cands.map(([id,n])=>`<button class="pl${w.my===id?' sel':''}" data-id="${id}">${esc(n)}</button>`).join('')}</div>
+    <p class="note">${w.ready?'Todos coinciden.':(others.length?'La víctima queda cuando todos marquen a la misma persona.':'Toca a tu víctima.')}</p>
+    <button class="btn primary" id="wc" ${w.ready?'':'disabled'}>Confirmar víctima</button></section>`;
+}
+/* Votación por celular: secreta hasta que todos confirman; luego se ven todos los votos a la vez.
+   Devuelve [[votanteId, votadoId]...]. El anfitrión vota en su pantalla si le toca. */
+async function phoneVote(s,voters,cands,title,sub=''){
+  const tok=tokNew(),votes=new Map(),remote=voters.filter(p=>uidOf(p)),local=voters.filter(p=>!uidOf(p));
+  for(const p of remote)await Net.t.set(Net.p(`priv/${uidOf(p)}/vote`),{title,sub,cands:cands.filter(c=>c.id!==p.id).map(c=>[c.id,c.name]),tok});
+  return new Promise(res=>{
+    let fin=false,mySel=null;const uns=[];
+    const finish=()=>{if(fin||votes.size<voters.length)return;fin=true;uns.forEach(f=>f());remote.forEach(p=>Net.t.set(Net.p(`priv/${uidOf(p)}/vote`),null).catch(()=>{}));res(voters.map(p=>[p.id,votes.get(p.id)]));};
+    const draw=()=>{if(fin)return;
+      const me=local.find(p=>!votes.has(p.id));
+      app.innerHTML=`<section class="card"><h2>${title}</h2>${sub?`<p class="sub">${sub}</p>`:''}
+        ${me?`<p class="sub">${nm(me)}, tu voto (secreto hasta que todos voten):</p><div class="grid">${cands.filter(c=>c.id!==me.id).map(c=>`<button class="pl${mySel===c.id?' sel':''}" data-id="${c.id}">${nm(c)}</button>`).join('')}</div>
+          <button class="btn primary" id="vc" ${mySel==null?'disabled':''}>Confirmar mi voto</button>`:''}
+        <h3>Votos (${votes.size} de ${voters.length})</h3>${voters.map(p=>`<div class="rrow"><span>${nm(p)}</span><span>${votes.has(p.id)?'✓ votó':'⏳'}</span></div>`).join('')}</section>`;
+      if(me){$$('.pl').forEach(b=>b.addEventListener('click',()=>{mySel=+b.dataset.id;draw();}));
+        const c=$('#vc');if(c)c.addEventListener('click',()=>{votes.set(me.id,mySel);mySel=null;draw();finish();});}};
+    remote.forEach(p=>{const u=uidOf(p);uns.push(Net.t.on(Net.p(`acks/${u}/vote`),v=>{
+      if(!v||v.tok!==tok||votes.has(p.id))return;votes.set(p.id,v.v);draw();finish();}));});
+    draw();
+  });
+}
+/* Muestra todos los votos a la vez (pantalla principal y celulares) y calcula el resultado */
+async function showVotes(s,vs,double=null){
+  const cnt=new Map();vs.forEach(([a,b])=>cnt.set(b,(cnt.get(b)||0)+(a===double?2:1)));
+  const max=Math.max(0,...cnt.values()),top=[...cnt].filter(([,c])=>c===max).map(([id])=>id);
+  const rows=vs.map(([a,b])=>`<div class="rrow"><span>${nm(s.players[a])}${a===double?' ⭐':''}</span><span>→ ${nm(s.players[b])}</span></div>`).join('');
+  const tally=[...cnt].sort((x,y)=>y[1]-x[1]).map(([id,c])=>`<div class="rrow"><span>${nm(s.players[id])}</span><b>${c}</b></div>`).join('');
+  const html=`<h2>Votos</h2>${rows}<h3>Conteo</h3>${tally}${double!=null?'<p class="note">⭐ El voto del Alguacil vale doble.</p>':''}`;
+  if(inRoom())s.players.forEach(p=>{const u=uidOf(p);if(u)Net.t.set(Net.p(`priv/${u}/note`),{html,tok:tokNew(),title:'Resultado de la votación',info:1}).catch(()=>{});});
+  await tap(html,'Continuar');
+  return top.length===1?top[0]:null;
 }
 
 Voice.init();ambButton();
