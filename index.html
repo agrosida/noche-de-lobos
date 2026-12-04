@@ -292,6 +292,13 @@ const pick=k=>{let a=VAR[k];if(!a)return k;
 const PACK_LOCK='enceladus'; // mientras no haya otra voz lista, sin selector
 const PACKS=[['enceladus','Enceladus (voz con aire)'],['algenib','Algenib (voz rasposa)'],['tts','Voz del celular']];
 const vv=()=>Math.max(0,Math.min(1,(cfg.vVol??100)/100));
+/* Volumen fiable en todos los teléfonos: en iPhone/iPad el navegador ignora audio.volume,
+   así que cada audio pasa por un control de ganancia de Web Audio (ese sí obedece). */
+function audioCtx(){if(!window.__actx){try{window.__actx=new (window.AudioContext||window.webkitAudioContext)();}catch(e){window.__actx=null;}}
+  const c=window.__actx;if(c&&c.state!=='running')c.resume().catch(()=>{});return c;}
+function setVol(el,v){v=Math.max(0,Math.min(1,v));const c=audioCtx();
+  if(c&&!el._g){try{const s=c.createMediaElementSource(el),g=c.createGain();s.connect(g);g.connect(c.destination);el._g=g;el.volume=1;}catch(e){}}
+  if(el._g)el._g.gain.value=v;else el.volume=v;}
 const AUD=new Audio();AUD.preload='auto';
 const Voice={
   on:true,voice:null,ok:'speechSynthesis' in window,
@@ -320,7 +327,7 @@ const Voice={
       if(id&&pack!=='tts'){
         let fell=false;const fall=()=>{if(!fell&&!done){fell=true;this.tts(text,fin);}};
         AUD.onended=fin;AUD.onerror=fall;
-        AUD.src=`audio/${pack}/${id}.mp3`;AUD.volume=vv();
+        AUD.src=`audio/${pack}/${id}.mp3`;setVol(AUD,vv());
         const pr=AUD.play();if(pr&&pr.catch)pr.catch(fall);
         setTimeout(fin,45000);return;
       }
@@ -336,18 +343,18 @@ const AMB_FX={night:['aullido_1','aullido_2','aullido_3','grunido_1','grunido_2'
 const Amb={
   ctx:null,mode:null,el:null,nodes:[],timer:null,master:null,ducked:0,
   on(){return cfg.amb!==false;},
-  start(){if(!this.on())return;try{if(!this.ctx){this.ctx=new (window.AudioContext||window.webkitAudioContext)();this.master=this.ctx.createGain();this.master.gain.value=0;this.master.connect(this.ctx.destination);}
+  start(){if(!this.on())return;try{if(!this.ctx){this.ctx=audioCtx();if(!this.ctx)return;this.master=this.ctx.createGain();this.master.gain.value=0;this.master.connect(this.ctx.destination);}
     if(this.ctx.state==='suspended')this.ctx.resume();}catch(e){}this.setMode(document.body.dataset.theme||'night',true);},
   fx(m){clearTimeout(this.fxT);const L=AMB_FX[m]||[];if(!L.length)return;
     const next=()=>{this.fxT=setTimeout(()=>{if(this.mode!==m||!this.on())return;
-      if(!this.ducked){const id=L[Math.floor(Math.random()*L.length)];const a=new Audio(`audio/amb/${id}.mp3`);a.volume=Math.min(1,this.vol()*(.5+Math.random()*.6));a.play().catch(()=>{});}
+      if(!this.ducked){const id=L[Math.floor(Math.random()*L.length)];const a=new Audio(`audio/amb/${id}.mp3`);setVol(a,Math.min(1,this.vol()*(.5+Math.random()*.6)));a.play().catch(()=>{});}
       next();},(m==='night'?20000:15000)+Math.random()*35000);};next();},
   stop(){clearTimeout(this.timer);clearTimeout(this.fxT);this.nodes.forEach(n=>{try{n.stop?n.stop():n.disconnect();}catch(e){}});this.nodes=[];
     if(this.el){this.el.pause();this.el=null;}this.mode=null;if(this.master)this.master.gain.value=0;},
   vol(){return(this.ducked?.25:1)*.55*Math.max(0,Math.min(1,(cfg.aVol??100)/100));},
-  duck(d){this.ducked=d;if(this.el)this.el.volume=this.vol()*.6;if(this.master&&this.ctx){const g=this.master.gain;g.cancelScheduledValues(this.ctx.currentTime);g.setTargetAtTime(this.mode?this.vol()*.18:0,this.ctx.currentTime,.4);}},
+  duck(d){this.ducked=d;if(this.el)setVol(this.el,this.vol()*.6);if(this.master&&this.ctx){const g=this.master.gain;g.cancelScheduledValues(this.ctx.currentTime);g.setTargetAtTime(this.mode?this.vol()*.18:0,this.ctx.currentTime,.4);}},
   setMode(m,force){if(!this.on()||!this.ctx)return;m=m==='day'?'day':'night';if(this.mode===m&&!force)return;this.stop();this.mode=m;
-    const el=new Audio(`audio/amb/${m==='day'?'dia':'noche'}.mp3`);el.loop=true;el.volume=this.vol()*.6;
+    const el=new Audio(`audio/amb/${m==='day'?'dia':'noche'}.mp3`);el.loop=true;setVol(el,this.vol()*.6);
     el.play().then(()=>{if(this.mode===m){this.el=el;this.fx(m);}else el.pause();}).catch(()=>{if(this.mode===m)this.synth(m);});},
   synth(m){const c=this.ctx,out=this.master;if(!c)return;
     // viento: ruido café filtrado con vaivén lento
@@ -372,7 +379,7 @@ function ambButton(){let b=document.getElementById('ambbtn');if(!b){const bar=do
     b.addEventListener('click',()=>{cfg.amb=!Amb.on();store.set('ndl-cfg',cfg);if(Amb.on())Amb.start();else Amb.stop();ambButton();});}
   b.innerHTML=Amb.on()?AMB_ON:AMB_OFF;b.setAttribute('aria-label',Amb.on()?'Quitar ambientación':'Poner ambientación');b.title=b.getAttribute('aria-label');}
 // El navegador solo deja sonar audio tras un toque: arrancamos la ambientación con el primer toque en cualquier parte
-const ambKick=()=>{try{if(Amb.on()&&(!Amb.ctx||Amb.ctx.state!=='running'||!Amb.mode))Amb.start();}catch(e){}};
+const ambKick=()=>{try{audioCtx();if(Amb.on()&&(!Amb.ctx||Amb.ctx.state!=='running'||!Amb.mode))Amb.start();}catch(e){}};
 ['pointerdown','touchend','keydown'].forEach(ev=>document.addEventListener(ev,ambKick,{passive:true,capture:true}));
 const say=t=>{Amb.duck(1);const p=Promise.resolve(Voice.say(t));p.finally(()=>Amb.duck(0));return p;};
 const sayAll=async a=>{for(const x of a){const before=Voice.seq||0;await say(x);if((Voice.seq||0)!==before+1)return;}}; // se detiene si otra frase la interrumpió
@@ -510,7 +517,7 @@ function audioList(){
       const h=document.createElement('div');h.className='aid';h.textContent='▶ '+k+(NEW_AUD.has(k)?'  · nuevo':'');
       const t=document.createElement('div');t.className='atx';t.textContent=LINES[k];
       r.append(h,t);r.onclick=()=>{list.querySelectorAll('.arow.on').forEach(x=>x.classList.remove('on'));r.classList.add('on');
-        try{AUD.pause();AUD.src=`audio/enceladus/${k}.mp3`;AUD.volume=vv();AUD.play().catch(()=>{});AUD.onended=()=>r.classList.remove('on');}catch(e){}};
+        try{AUD.pause();AUD.src=`audio/enceladus/${k}.mp3`;setVol(AUD,vv());AUD.play().catch(()=>{});AUD.onended=()=>r.classList.remove('on');}catch(e){}};
       list.appendChild(r);});
     if(!list.children.length)list.innerHTML='<p style="opacity:.75">Nada coincide.</p>';};
   M.querySelector('#aq').oninput=draw;M.querySelector('#anew').onchange=draw;draw();
@@ -557,7 +564,7 @@ function settings(){
   mq('#dt').addEventListener('change',e=>{cfg.discuss=+e.target.value;store.set('ndl-cfg',cfg);});
   mq('#am').addEventListener('change',e=>{cfg.amb=e.target.checked;store.set('ndl-cfg',cfg);if(cfg.amb)Amb.start();else Amb.stop();ambButton();});
   mq('#av').addEventListener('input',e=>{cfg.aVol=+e.target.value;mq('#avn').textContent=cfg.aVol+'%';store.set('ndl-cfg',cfg);Amb.duck(Amb.ducked);});
-  mq('#vv').addEventListener('input',e=>{cfg.vVol=+e.target.value;mq('#vvn').textContent=cfg.vVol+'%';store.set('ndl-cfg',cfg);try{AUD.volume=vv();}catch(x){}});
+  mq('#vv').addEventListener('input',e=>{cfg.vVol=+e.target.value;mq('#vvn').textContent=cfg.vVol+'%';store.set('ndl-cfg',cfg);try{setVol(AUD,vv());}catch(x){}});
   mq('#la').addEventListener('click',()=>audioList());
   mq('#tv').addEventListener('click',()=>{Voice.on=true;Voice.unlock();say('noche_primera');});
   const close=()=>{M.remove();document.body.classList.remove('noscroll');document.removeEventListener('keydown',esc_);setup();};
