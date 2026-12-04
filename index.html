@@ -351,7 +351,7 @@ const Amb={
       next();},(m==='night'?20000:15000)+Math.random()*35000);};next();},
   stop(){clearTimeout(this.timer);clearTimeout(this.fxT);this.nodes.forEach(n=>{try{n.stop?n.stop():n.disconnect();}catch(e){}});this.nodes=[];
     if(this.el){this.el.pause();this.el=null;}this.mode=null;if(this.master)this.master.gain.value=0;},
-  vol(){return(this.ducked?.25:1)*.55*Math.max(0,Math.min(1,(cfg.aVol??100)/100));},
+  vol(){return .55*Math.max(0,Math.min(1,(cfg.aVol??100)/100));},
   duck(d){this.ducked=d;if(this.el)setVol(this.el,this.vol()*.6);if(this.master&&this.ctx){const g=this.master.gain;g.cancelScheduledValues(this.ctx.currentTime);g.setTargetAtTime(this.mode?this.vol()*.18:0,this.ctx.currentTime,.4);}},
   setMode(m,force){if(!this.on()||!this.ctx)return;m=m==='day'?'day':'night';if(this.mode===m&&!force)return;this.stop();this.mode=m;
     const el=new Audio(`audio/amb/${m==='day'?'dia':'noche'}.mp3`);el.loop=true;setVol(el,this.vol()*.6);
